@@ -107,6 +107,16 @@ const ProductManagementSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  images: {
+    type: [
+      {
+        url: { type: String, required: true },
+        public_id: { type: String, required: true },
+        color: { type: String, default: "" },
+      },
+    ],
+    default: [],
+  },
 }, { timestamps: true });
 
 const ProductManagementModel = mongoose.model(

@@ -3,6 +3,8 @@ const InventoryModel = require("../model/inventory");
 const XLSX = require("xlsx");
 const moment = require("moment");
 const { default: mongoose } = require("mongoose");
+const fs = require("fs");
+const path = require("path");
 
 const generateSKU = () => {
   const chars = "0123456789";
@@ -1086,6 +1088,97 @@ class ProductManagement {
       res.status(500).json({
         success: false,
         error: "Failed to fetch products with inventory data.",
+      });
+    }
+  }
+
+  async addProductImages(req, res) {
+    try {
+      const { id } = req.params;
+      if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ message: "Invalid product ID format." });
+      }
+
+      const product = await ProductManagementModel.findById(id);
+      if (!product) {
+        return res.status(404).json({ message: "Product not found." });
+      }
+
+      const files = Array.isArray(req.files) ? req.files : [];
+      if (files.length === 0) {
+        return res.status(400).json({ message: "No images uploaded." });
+      }
+
+      let colors = [];
+      if (req.body.colors) {
+        try {
+          const parsed = JSON.parse(req.body.colors);
+          if (Array.isArray(parsed)) colors = parsed;
+        } catch (_) {
+          colors = [];
+        }
+      }
+
+      const host = `${req.protocol}://${req.get("host")}`;
+      const newImages = files.map((file, idx) => ({
+        url: `${host}/product/${file.filename}`,
+        public_id: file.filename,
+        color: colors[idx] || "",
+      }));
+
+      product.images = [...(product.images || []), ...newImages];
+      await product.save();
+
+      return res.status(200).json({ images: product.images });
+    } catch (error) {
+      console.error("Error in addProductImages:", error);
+      return res.status(500).json({
+        message: "Internal server error.",
+        error: error.message,
+      });
+    }
+  }
+
+  async deleteProductImage(req, res) {
+    try {
+      const { id } = req.params;
+      const { public_id } = req.body || {};
+
+      if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ message: "Invalid product ID format." });
+      }
+      if (!public_id) {
+        return res.status(400).json({ message: "public_id is required." });
+      }
+
+      const product = await ProductManagementModel.findById(id);
+      if (!product) {
+        return res.status(404).json({ message: "Product not found." });
+      }
+
+      const target = (product.images || []).find(
+        (img) => img.public_id === public_id
+      );
+      product.images = (product.images || []).filter(
+        (img) => img.public_id !== public_id
+      );
+      await product.save();
+
+      if (target) {
+        const filePath = path.join("public", "product", target.public_id);
+        fs.unlink(filePath, (err) => {
+          if (err && err.code !== "ENOENT") {
+            console.warn("Failed to delete image file:", filePath, err.message);
+          }
+        });
+      }
+
+      return res.status(200).json({ images: product.images });
+    } catch (error) {
+      console.error("Error in deleteProductImage:", error);
+      return res.status(500).json({
+        message: "Internal server error.",
+        error: error.message,
       });
     }
   }
