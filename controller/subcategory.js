@@ -5,7 +5,8 @@ const cache = new NodeCache({ stdTTL: 100, checkperiod: 120 });
 class appsubcat {
   async addappsubcat(req, res) {
     let { subcategory, category } = req.body;
-    let file = req.file?.filename;
+    // Cloudinary: req.file.path = secure_url.
+    let file = req.file?.path;
 
     let add = new appsubcatModel({
       subcategory,
@@ -28,7 +29,8 @@ class appsubcat {
   async editappsubcat(req, res) {
     const subcategoryId = req.params.id;
     const { subcategory, category } = req.body;
-    const file = req.file?.filename;
+    // Cloudinary: req.file.path = secure_url.
+    const file = req.file?.path;
     try {
       const findCategory = await appsubcatModel.findOne({ _id: subcategoryId });
       if (!findCategory) {

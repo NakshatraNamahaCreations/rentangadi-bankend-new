@@ -3,8 +3,7 @@ const InventoryModel = require("../model/inventory");
 const XLSX = require("xlsx");
 const moment = require("moment");
 const { default: mongoose } = require("mongoose");
-const fs = require("fs");
-const path = require("path");
+const { cloudinary } = require("../config/cloudinary");
 
 const generateSKU = () => {
   const chars = "0123456789";
@@ -44,10 +43,11 @@ class ProductManagement {
         ProductImg3,
         // ProductSKU,
       } = req.body;
-      let file = req.files[0]?.filename;
-      let file1 = req.files[1]?.filename;
-      let file2 = req.files[2]?.filename;
-      let file3 = req.files[3]?.filename;
+      // Cloudinary: file.path = secure_url. These are full URLs now.
+      let file = req.files[0]?.path;
+      let file1 = req.files[1]?.path;
+      let file2 = req.files[2]?.path;
+      let file3 = req.files[3]?.path;
 
       console.log({
         ProductName,
@@ -254,7 +254,8 @@ class ProductManagement {
       ProductImg3,
       minqty, // add if needed
     } = req.body;
-    let file = req.files && req.files[0]?.filename;
+    // Cloudinary: file.path = secure_url.
+    let file = req.files && req.files[0]?.path;
 
     let updateObj = {
       ProductName,
@@ -754,7 +755,8 @@ class ProductManagement {
         seater: seater ?? findProduct.seater,
 
         // ✅ Keep the old image if no new image is uploaded
-        ProductIcon: req.file ? req.file.filename : findProduct.ProductIcon,
+        // Cloudinary: req.file.path = secure_url.
+        ProductIcon: req.file ? req.file.path : findProduct.ProductIcon,
       };
 
       Object.keys(updatedFields).forEach(
@@ -1092,94 +1094,95 @@ class ProductManagement {
     }
   }
 
+  // ── NEW: Add multiple color images to an existing product via Cloudinary ────
+  // POST /api/product/addProductImages/:id
+  // multipart/form-data fields:
+  //   productImages  — files (handled by multer-cloudinary)
+  //   colors         — JSON string array matching file order e.g. '["Red","Blue"]'
   async addProductImages(req, res) {
     try {
       const { id } = req.params;
-      if (!id || !mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(400).json({ message: "Invalid product ID format." });
+
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ error: "Invalid product ID" });
       }
 
       const product = await ProductManagementModel.findById(id);
       if (!product) {
-        return res.status(404).json({ message: "Product not found." });
+        return res.status(404).json({ error: "Product not found" });
       }
 
-      const files = Array.isArray(req.files) ? req.files : [];
+      const files = req.files || [];
       if (files.length === 0) {
-        return res.status(400).json({ message: "No images uploaded." });
+        return res.status(400).json({ error: "No images uploaded" });
       }
 
+      // colors is sent as a JSON string array: '["Red","","Blue"]'
       let colors = [];
-      if (req.body.colors) {
-        try {
-          const parsed = JSON.parse(req.body.colors);
-          if (Array.isArray(parsed)) colors = parsed;
-        } catch (_) {
-          colors = [];
-        }
+      try {
+        colors = req.body.colors ? JSON.parse(req.body.colors) : [];
+      } catch {
+        colors = [];
       }
 
-      const host = `${req.protocol}://${req.get("host")}`;
       const newImages = files.map((file, idx) => ({
-        url: `${host}/product/${file.filename}`,
-        public_id: file.filename,
+        url: file.path,           // Cloudinary secure_url
+        public_id: file.filename, // Cloudinary public_id
         color: colors[idx] || "",
       }));
 
-      product.images = [...(product.images || []), ...newImages];
-      await product.save();
+      const updated = await ProductManagementModel.findByIdAndUpdate(
+        id,
+        { $push: { images: { $each: newImages } } },
+        { new: true }
+      );
 
-      return res.status(200).json({ images: product.images });
-    } catch (error) {
-      console.error("Error in addProductImages:", error);
-      return res.status(500).json({
-        message: "Internal server error.",
-        error: error.message,
+      return res.status(200).json({
+        message: "Images added successfully",
+        images: updated.images,
       });
+    } catch (error) {
+      console.error("addProductImages error:", error);
+      return res.status(500).json({ error: "Failed to add images" });
     }
   }
 
+  // ── NEW: Delete a single image from a product's images array ────────────────
+  // DELETE /api/product/deleteProductImage/:id
+  // Body: { public_id: "rentangadi/products/images/abc123" }
   async deleteProductImage(req, res) {
     try {
       const { id } = req.params;
-      const { public_id } = req.body || {};
+      const { public_id } = req.body;
 
-      if (!id || !mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(400).json({ message: "Invalid product ID format." });
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ error: "Invalid product ID" });
       }
       if (!public_id) {
-        return res.status(400).json({ message: "public_id is required." });
+        return res.status(400).json({ error: "public_id is required" });
       }
 
-      const product = await ProductManagementModel.findById(id);
-      if (!product) {
-        return res.status(404).json({ message: "Product not found." });
-      }
+      // Delete from Cloudinary
+      await cloudinary.uploader.destroy(public_id);
 
-      const target = (product.images || []).find(
-        (img) => img.public_id === public_id
+      // Remove from product's images array
+      const updated = await ProductManagementModel.findByIdAndUpdate(
+        id,
+        { $pull: { images: { public_id } } },
+        { new: true }
       );
-      product.images = (product.images || []).filter(
-        (img) => img.public_id !== public_id
-      );
-      await product.save();
 
-      if (target) {
-        const filePath = path.join("public", "product", target.public_id);
-        fs.unlink(filePath, (err) => {
-          if (err && err.code !== "ENOENT") {
-            console.warn("Failed to delete image file:", filePath, err.message);
-          }
-        });
+      if (!updated) {
+        return res.status(404).json({ error: "Product not found" });
       }
 
-      return res.status(200).json({ images: product.images });
-    } catch (error) {
-      console.error("Error in deleteProductImage:", error);
-      return res.status(500).json({
-        message: "Internal server error.",
-        error: error.message,
+      return res.status(200).json({
+        message: "Image deleted successfully",
+        images: updated.images,
       });
+    } catch (error) {
+      console.error("deleteProductImage error:", error);
+      return res.status(500).json({ error: "Failed to delete image" });
     }
   }
 

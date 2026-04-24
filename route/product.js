@@ -4,6 +4,7 @@ const ProductManagemntController = require("../controller/product");
 
 const multer = require("multer");
 
+// ── Local-disk storage kept for backward compat (currently unused) ───────────
 var storage = multer.diskStorage({
   destination: function (req, file, cb) {
     cb(null, "public/product");
@@ -15,9 +16,12 @@ var storage = multer.diskStorage({
 
 const upload = multer({ storage: storage });
 
+// ── Cloudinary storage (main product image + color-images feature) ───────────
+const { uploadProductImages, uploadProductMain } = require("../config/cloudinary");
+
 router.post(
   "/addProducts",
-  upload.any(""),
+  uploadProductMain.any(""),
   ProductManagemntController.addProductManagement
 );
 router.get("/getProducts", ProductManagemntController.getProductManagement);
@@ -32,7 +36,7 @@ router.get(
 // );
 router.put(
   "/editProducts/:id",
-  upload.any(), // Make sure this is present!
+  uploadProductMain.any(), // Make sure this is present!
   ProductManagemntController.editProductManagement
 );
 
@@ -57,7 +61,7 @@ router.get(
 
 router.put(
   "/updateProducts/:id",
-  upload.single("ProductIcon"),
+  uploadProductMain.single("ProductIcon"),
   ProductManagemntController.updateProducts
 );
 
@@ -77,7 +81,7 @@ router.post("/bulkuploadproduct", ProductManagemntController.addServicesViaExcel
 
 router.post(
   "/addProductImages/:id",
-  upload.array("productImages"),
+  uploadProductImages.array("productImages", 20),
   ProductManagemntController.addProductImages
 );
 router.delete(
