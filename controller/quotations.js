@@ -239,6 +239,37 @@ class Quotations {
         return res.status(400).json({ message: 'Products data is missing or empty' });
       }
 
+      // Backfill missing / "Unnamed Product" names from the product master so
+      // downstream consumers (orders, invoices, PDF exports) see the real name.
+      const collectIds = (arr) =>
+        (arr || [])
+          .map((p) => p?.productId)
+          .filter((id) => id && mongoose.isValidObjectId(id));
+      const idsToLookup = new Set([
+        ...collectIds(Products),
+        ...slots.flatMap((s) => collectIds(s?.Products)),
+      ]);
+      if (idsToLookup.size) {
+        const masterProducts = await ProductModel.find({
+          _id: { $in: Array.from(idsToLookup) },
+        }).session(session);
+        const nameById = new Map(
+          masterProducts.map((mp) => [String(mp._id), mp.ProductName])
+        );
+        const needsName = (p) =>
+          !p?.productName ||
+          !String(p.productName).trim() ||
+          p.productName === "Unnamed Product";
+        const applyName = (p) => {
+          if (p && needsName(p)) {
+            const resolved = nameById.get(String(p.productId));
+            if (resolved) p.productName = resolved;
+          }
+        };
+        (Products || []).forEach(applyName);
+        slots.forEach((s) => (s?.Products || []).forEach(applyName));
+      }
+
       const daysDiff = (() => {
         const start = quoteDate ? moment(quoteDate, "DD-MM-YYYY", true) : null;
         const end = endDate ? moment(endDate, "DD-MM-YYYY", true) : null;
@@ -895,7 +926,7 @@ class Quotations {
 
               return {
                 productId: product.productId,
-                productName: product.productName || product.name || productDetails?.name || "Unnamed Product",
+                productName: product.productName || product.name || productDetails?.ProductName || "Unnamed Product",
                 // price: product.price,
                 price: productDetails.ProductPrice,
                 quantity: product.quantity || product.qty,

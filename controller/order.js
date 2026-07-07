@@ -135,6 +135,12 @@ class order {
             throw new Error(`Insufficient stock for "${productName}" on ${quoteDate}.`);
           }
 
+          // Backfill the product name from the master when the client sent it
+          // missing or as the "Unnamed Product" placeholder.
+          if (!product.productName || !String(product.productName).trim() || product.productName === "Unnamed Product") {
+            product.productName = findProd?.ProductName || product.name || product.productName;
+          }
+
           product.productPrice = findProd.ProductPrice;
 
           const rentalDays = moment(productEndDate, "DD-MM-YYYY").diff(moment(productQuoteDate, "DD-MM-YYYY"), "days") + 1;
