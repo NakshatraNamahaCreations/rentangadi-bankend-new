@@ -212,6 +212,25 @@ class Quotations {
         slots,
       });
 
+      // Guard: an enquiry can only be converted to a quotation once. The
+      // schema has a unique index on enquiryId, so without this check the
+      // second click surfaces a raw Mongo E11000 in the UI. Pre-check
+      // here so we can return a friendly message and avoid burning a
+      // quoteId sequence number.
+      if (enquiryId !== undefined && enquiryId !== null && enquiryId !== "") {
+        const existingQuote = await Quotationmodel.findOne({ enquiryId })
+          .select("quoteId enquiryId")
+          .session(session);
+        if (existingQuote) {
+          await session.abortTransaction();
+          session.endSession();
+          return res.status(409).json({
+            error: `A quotation for this enquiry already exists (${existingQuote.quoteId}).`,
+            existingQuoteId: existingQuote.quoteId,
+          });
+        }
+      }
+
       // Generate the next quotation ID
       const latestQuotation = await Quotationmodel.findOne()
         .sort({ _id: -1 })
@@ -452,6 +471,16 @@ class Quotations {
       await session.abortTransaction();
       session.endSession();
       console.error("Error creating quotation:", error);
+
+      // Race fallback: two clicks landed after the pre-check but before
+      // the save. Mongo's unique index still catches it; translate the
+      // raw E11000 into the same friendly message.
+      if (error && error.code === 11000 && error.keyPattern && error.keyPattern.enquiryId) {
+        return res.status(409).json({
+          error: "A quotation for this enquiry already exists.",
+        });
+      }
+
       return res
         .status(500)
         .json({ error: error.message || "Failed to create Quotation" });
