@@ -881,13 +881,15 @@ class Quotations {
       const { quotationId } = req.params;
       const quote = await Quotationmodel.findById(quotationId).lean();
 
-      // console.log("Product Names: ", quote.slots[0]?.Products.map(item => item.productName));
-      console.log("quote._id: ", quote._id);
-      console.log("Products: ", quote.slots[0]?.Products);
-
+      // Null-check must run BEFORE any property access — the earlier
+      // console.logs crashed on null and surfaced as a 500 to the UI
+      // (which then rendered "Quotation not found." for the wrong reason).
       if (!quote) {
         return res.status(404).json({ error: "Quotation not found" });
       }
+
+      console.log("quote._id: ", quote._id);
+      console.log("Products: ", quote.slots?.[0]?.Products);
 
       const enrichedSlots = await Promise.all(
         (quote.slots || []).map(async (slot) => {
@@ -956,8 +958,11 @@ class Quotations {
               return {
                 productId: product.productId,
                 productName: product.productName || product.name || productDetails?.ProductName || "Unnamed Product",
-                // price: product.price,
-                price: productDetails.ProductPrice,
+                // If the master product was deleted, productDetails is null.
+                // Fall back to the price stored on the quotation itself
+                // rather than crashing the whole response and hiding the
+                // entire quotation behind "Quotation not found".
+                price: productDetails?.ProductPrice ?? product.price ?? 0,
                 quantity: product.quantity || product.qty,
                 total: product.total,
                 ProductIcon: productDetails?.ProductIcon || null,
